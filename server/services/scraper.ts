@@ -1,0 +1,227 @@
+import { chromium, Browser, Page, BrowserContext } from 'playwright';
+import type { ScrapeRequest, ScrapeResponse } from '@shared/schema';
+
+export class PlaywrightScraper {
+  private browser: Browser | null = null;
+
+  async initialize() {
+    if (!this.browser) {
+      this.browser = await chromium.launch({
+        headless: true,
+        args: ['--no-sandbox', '--disable-dev-shm-usage']
+      });
+    }
+  }
+
+  async scrape(request: ScrapeRequest): Promise<ScrapeResponse> {
+    const startTime = Date.now();
+    
+    try {
+      await this.initialize();
+      
+      if (!this.browser) {
+        throw new Error('Failed to initialize browser');
+      }
+
+      const context: BrowserContext = await this.browser.newContext({
+        viewport: { width: 1920, height: 1080 },
+        userAgent: 'Mozilla/5.0 (compatible; PlaywrightBot/1.0)',
+      });
+
+      const page: Page = await context.newPage();
+
+      // Set timeout
+      page.setDefaultTimeout(request.timeout * 1000);
+
+      // Navigate to the URL
+      const response = await page.goto(request.url, {
+        waitUntil: 'networkidle',
+        timeout: request.timeout * 1000,
+      });
+
+      if (!response) {
+        throw new Error('Failed to load page');
+      }
+
+      // Wait for specific selector if provided
+      if (request.waitSelector) {
+        await page.waitForSelector(request.waitSelector, {
+          timeout: request.timeout * 1000,
+        });
+      }
+
+      // Extract metadata
+      const title = await page.title().catch(() => null);
+      
+      const metaDescription = await page
+        .locator('meta[name="description"]')
+        .getAttribute('content')
+        .catch(() => null);
+
+      // Try to extract publish date from various meta tags
+      const publishDate = await this.extractPublishDate(page);
+
+      // Extract main content
+      const content = await this.extractContent(page);
+
+      // Take screenshot
+      const screenshotBuffer = await page.screenshot({
+        fullPage: request.fullPage,
+        type: 'png',
+      });
+
+      const screenshotBase64 = screenshotBuffer.toString('base64');
+      const screenshotSizeKB = Math.round(screenshotBuffer.length / 1024);
+
+      const extractionTime = `${((Date.now() - startTime) / 1000).toFixed(1)}s`;
+
+      await context.close();
+
+      return {
+        success: true,
+        data: {
+          url: request.url,
+          title,
+          metaDescription,
+          publishDate,
+          content,
+          contentLength: content.length,
+          screenshot: {
+            format: 'png',
+            encoding: 'base64',
+            data: screenshotBase64,
+            size: screenshotSizeKB > 1024 
+              ? `${(screenshotSizeKB / 1024).toFixed(1)}MB` 
+              : `${screenshotSizeKB}KB`,
+            dimensions: {
+              width: 1920,
+              height: 1080,
+            },
+          },
+          extractionTime,
+          timestamp: new Date().toISOString(),
+        },
+        metadata: {
+          userAgent: 'Mozilla/5.0 (compatible; PlaywrightBot/1.0)',
+          viewport: {
+            width: 1920,
+            height: 1080,
+          },
+          redirects: response.request().redirectedFrom() ? 1 : 0,
+        },
+      };
+
+    } catch (error) {
+      const extractionTime = `${((Date.now() - startTime) / 1000).toFixed(1)}s`;
+      
+      return {
+        success: false,
+        error: {
+          message: error instanceof Error ? error.message : 'Unknown error occurred',
+          details: error instanceof Error ? error.stack : undefined,
+        },
+        metadata: {
+          userAgent: 'Mozilla/5.0 (compatible; PlaywrightBot/1.0)',
+          viewport: {
+            width: 1920,
+            height: 1080,
+          },
+          redirects: 0,
+        },
+      };
+    }
+  }
+
+  private async extractPublishDate(page: Page): Promise<string | null> {
+    const selectors = [
+      'meta[property="article:published_time"]',
+      'meta[name="article:published_time"]',
+      'meta[property="og:published_time"]',
+      'meta[name="publishdate"]',
+      'meta[name="date"]',
+      'time[datetime]',
+      '.published-date',
+      '.publish-date',
+      '.article-date',
+    ];
+
+    for (const selector of selectors) {
+      try {
+        const element = await page.locator(selector).first();
+        const dateValue = await element.getAttribute('content') || 
+                         await element.getAttribute('datetime') ||
+                         await element.textContent();
+        
+        if (dateValue) {
+          const date = new Date(dateValue);
+          if (!isNaN(date.getTime())) {
+            return date.toISOString();
+          }
+        }
+      } catch {
+        // Continue to next selector
+      }
+    }
+
+    return null;
+  }
+
+  private async extractContent(page: Page): Promise<string> {
+    try {
+      // Remove unwanted elements
+      await page.evaluate(() => {
+        const elementsToRemove = [
+          'script', 'style', 'nav', 'header', 'footer', 
+          '.advertisement', '.ads', '.social-share', 
+          '.cookie-banner', '.newsletter-signup'
+        ];
+        
+        elementsToRemove.forEach(selector => {
+          const elements = document.querySelectorAll(selector);
+          elements.forEach(el => el.remove());
+        });
+      });
+
+      // Try to find main content areas
+      const contentSelectors = [
+        'article',
+        'main',
+        '[role="main"]',
+        '.content',
+        '.article-content',
+        '.post-content',
+        '.entry-content',
+        'body',
+      ];
+
+      for (const selector of contentSelectors) {
+        try {
+          const element = await page.locator(selector).first();
+          const text = await element.textContent();
+          if (text && text.trim().length > 100) {
+            return text.trim();
+          }
+        } catch {
+          // Continue to next selector
+        }
+      }
+
+      // Fallback to body text
+      const bodyText = await page.locator('body').textContent();
+      return bodyText?.trim() || '';
+
+    } catch (error) {
+      console.error('Error extracting content:', error);
+      return '';
+    }
+  }
+
+  async close() {
+    if (this.browser) {
+      await this.browser.close();
+      this.browser = null;
+    }
+  }
+}
+
+export const scraperService = new PlaywrightScraper();
