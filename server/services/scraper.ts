@@ -213,25 +213,100 @@ export class PlaywrightScraper {
     console.log('[Scraper] Starting publish date extraction...');
     
     try {
-      // Quick extraction using page.evaluate to avoid hanging
+      // Enhanced extraction using page.evaluate with comprehensive selectors
       const publishDate = await page.evaluate(() => {
-        const selectors = [
+        // Comprehensive list of meta tag selectors
+        const metaSelectors = [
           'meta[property="article:published_time"]',
           'meta[name="article:published_time"]', 
           'meta[property="og:published_time"]',
+          'meta[name="og:published_time"]',
+          'meta[property="article:published"]',
+          'meta[name="article:published"]',
           'meta[name="publishdate"]',
+          'meta[name="publish-date"]',
           'meta[name="date"]',
-          'time[datetime]'
+          'meta[name="publication-date"]',
+          'meta[name="datePublished"]',
+          'meta[property="datePublished"]',
+          'meta[name="article:published_date"]',
+          'meta[property="article:published_date"]',
+          'meta[name="created"]',
+          'meta[name="DC.Date"]',
+          'meta[name="DC.date.created"]',
+          'meta[name="DC.Date.created"]'
         ];
 
-        for (const selector of selectors) {
+        // Time element selectors (structured data)
+        const timeSelectors = [
+          'time[datetime]',
+          'time[pubdate]',
+          'time.published',
+          'time.publication-date',
+          'time.article-date',
+          '.published-date time',
+          '.publish-date time',
+          '.publication-date time'
+        ];
+
+        // Generic date element selectors
+        const dateSelectors = [
+          '.published-date',
+          '.publish-date',
+          '.publication-date',
+          '.article-date',
+          '.post-date',
+          '.entry-date',
+          '.date-published',
+          '.pubdate',
+          '.created-date',
+          '.article-meta-date',
+          '.byline-date',
+          '.story-date',
+          '.content-date',
+          '[class*="publish"]',
+          '[class*="date"]',
+          '[data-testid*="date"]',
+          '[data-testid*="publish"]'
+        ];
+
+        // JSON-LD structured data
+        const jsonLdScripts = document.querySelectorAll('script[type="application/ld+json"]');
+        for (const script of jsonLdScripts) {
+          try {
+            const data = JSON.parse(script.textContent || '');
+            const extractFromJsonLd = (obj: any): string | null => {
+              if (obj.datePublished) return obj.datePublished;
+              if (obj.dateCreated) return obj.dateCreated;
+              if (obj.publishedDate) return obj.publishedDate;
+              if (obj.created) return obj.created;
+              if (obj['@graph']) {
+                for (const item of obj['@graph']) {
+                  const result = extractFromJsonLd(item);
+                  if (result) return result;
+                }
+              }
+              return null;
+            };
+            
+            const dateValue = extractFromJsonLd(data);
+            if (dateValue) {
+              const date = new Date(dateValue);
+              if (!isNaN(date.getTime())) {
+                return date.toISOString();
+              }
+            }
+          } catch (e) {
+            // Continue if JSON parsing fails
+          }
+        }
+
+        // Try meta tags first
+        for (const selector of metaSelectors) {
           const element = document.querySelector(selector);
           if (element) {
-            const dateValue = element.getAttribute('content') || 
-                             element.getAttribute('datetime') ||
-                             element.textContent;
-            
-            if (dateValue) {
+            const dateValue = element.getAttribute('content') || element.getAttribute('value');
+            if (dateValue && dateValue.trim()) {
               const date = new Date(dateValue);
               if (!isNaN(date.getTime())) {
                 return date.toISOString();
@@ -239,6 +314,50 @@ export class PlaywrightScraper {
             }
           }
         }
+
+        // Try time elements with datetime attributes
+        for (const selector of timeSelectors) {
+          const element = document.querySelector(selector);
+          if (element) {
+            const dateValue = element.getAttribute('datetime') || 
+                             element.getAttribute('title') ||
+                             element.textContent;
+            if (dateValue && dateValue.trim()) {
+              const date = new Date(dateValue);
+              if (!isNaN(date.getTime())) {
+                return date.toISOString();
+              }
+            }
+          }
+        }
+
+        // Try generic date elements and extract text
+        for (const selector of dateSelectors) {
+          const elements = document.querySelectorAll(selector);
+          for (const element of elements) {
+            const text = element.textContent || '';
+            
+            // Look for common date patterns
+            const datePatterns = [
+              /(\d{4}[-\/]\d{1,2}[-\/]\d{1,2})/,                    // YYYY-MM-DD or YYYY/MM/DD
+              /(\d{1,2}[-\/]\d{1,2}[-\/]\d{4})/,                    // MM/DD/YYYY or MM-DD-YYYY
+              /(\w+\s+\d{1,2},?\s+\d{4})/,                          // Month DD, YYYY
+              /(\d{1,2}\s+\w+\s+\d{4})/,                            // DD Month YYYY
+              /(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})/              // ISO datetime
+            ];
+
+            for (const pattern of datePatterns) {
+              const match = text.match(pattern);
+              if (match) {
+                const date = new Date(match[1]);
+                if (!isNaN(date.getTime())) {
+                  return date.toISOString();
+                }
+              }
+            }
+          }
+        }
+
         return null;
       });
 
