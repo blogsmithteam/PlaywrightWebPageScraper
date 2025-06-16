@@ -445,9 +445,17 @@ export class PlaywrightScraper {
                     dateString = dateString.replace(/^(Updated|Published|Last updated)\s+(on\s+)?/i, '');
                   }
                   
-                  const date = new Date(dateString);
+                  // Parse date in UTC to avoid timezone shifts
+                  let date = new Date(dateString);
                   if (!isNaN(date.getTime())) {
-                    debugLog.push(`Found date match: "${match[0]}" -> parsed as "${dateString}" -> ${date.toISOString()}`);
+                    // If the date doesn't include time, create a UTC date at noon to avoid timezone issues
+                    if (!dateString.includes('T') && !dateString.includes(' ')) {
+                      const year = date.getFullYear();
+                      const month = date.getMonth();
+                      const day = date.getDate();
+                      date = new Date(Date.UTC(year, month, day, 12, 0, 0, 0));
+                    }
+                    debugLog.push(`FOUND DATE: original="${match[0]}", cleaned="${dateString}", parsed=${date.toISOString()}`);
                     return { date: date.toISOString(), debug: debugLog };
                   }
                 }
