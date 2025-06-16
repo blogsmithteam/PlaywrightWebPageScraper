@@ -315,7 +315,18 @@ export class PlaywrightScraper {
           'header .date',
           'header time',
           '.header .date',
-          '.header time'
+          '.header time',
+          // Zapier specific patterns from analyzing the page
+          'main p',  // Check paragraph text in main content area
+          'article p', // Check article paragraphs
+          'div p',   // Check div paragraphs
+          'h1 + p',  // Check paragraph after h1
+          'h1 + div', // Check div after h1
+          '.text-gray-600', // Common Tailwind class for meta text
+          '.text-gray-500',
+          '.text-sm',
+          '[class*="text-gray"]',
+          '[class*="text-sm"]'
         ];
 
         // JSON-LD structured data
@@ -324,12 +335,19 @@ export class PlaywrightScraper {
         
         for (const script of jsonLdScripts) {
           try {
-            const data = JSON.parse(script.textContent || '');
+            const textContent = script.textContent || '';
+            debugLog.push(`JSON-LD content preview: ${textContent.substring(0, 100)}...`);
+            
+            // Clean the JSON content to handle potential formatting issues
+            const cleanedContent = textContent.replace(/\n/g, ' ').replace(/\s+/g, ' ').trim();
+            
+            const data = JSON.parse(cleanedContent);
             const extractFromJsonLd = (obj: any): string | null => {
               if (obj.datePublished) return obj.datePublished;
               if (obj.dateCreated) return obj.dateCreated;
               if (obj.publishedDate) return obj.publishedDate;
               if (obj.created) return obj.created;
+              if (obj.dateModified) return obj.dateModified;
               if (obj['@graph']) {
                 for (const item of obj['@graph']) {
                   const result = extractFromJsonLd(item);
@@ -347,8 +365,8 @@ export class PlaywrightScraper {
                 return { date: date.toISOString(), debug: debugLog };
               }
             }
-          } catch (e) {
-            debugLog.push(`JSON-LD parsing failed: ${e}`);
+          } catch (e: any) {
+            debugLog.push(`JSON-LD parsing failed: ${e.message || String(e)}`);
           }
         }
 
@@ -384,17 +402,23 @@ export class PlaywrightScraper {
           }
         }
 
-        // Try generic date elements and extract text
+        // Try generic date elements and extract text  
         for (const selector of dateSelectors) {
           const elements = Array.from(document.querySelectorAll(selector));
-          debugLog.push(`Checking selector: ${selector}, found ${elements.length} elements`);
+          if (elements.length > 0) {
+            debugLog.push(`Checking selector: ${selector}, found ${elements.length} elements`);
+          }
           
           for (const element of elements) {
             const text = (element.textContent || '').trim();
-            debugLog.push(`  Text content: "${text}"`);
+            if (text.length > 20) {
+              debugLog.push(`  Text content (first 50 chars): "${text.substring(0, 50)}..."`);
+            } else if (text.length > 0) {
+              debugLog.push(`  Text content: "${text}"`);
+            }
             
             if (text.length > 0) {
-              // Look for common date patterns
+              // Look for common date patterns - enhanced for Zapier format
               const datePatterns = [
                 /(\d{4}[-\/]\d{1,2}[-\/]\d{1,2})/,                    // YYYY-MM-DD or YYYY/MM/DD
                 /(\d{1,2}[-\/]\d{1,2}[-\/]\d{4})/,                    // MM/DD/YYYY or MM-DD-YYYY
@@ -402,19 +426,55 @@ export class PlaywrightScraper {
                 /(\d{1,2}\s+\w+\s+\d{4})/,                            // DD Month YYYY
                 /(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})/,             // ISO datetime
                 /(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}/i,  // Full month names
-                /(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2},?\s+\d{4}/i   // Short month names
+                /(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2},?\s+\d{4}/i,   // Short month names
+                // Zapier specific patterns from the screenshot
+                /(Updated|Published|Last updated)\s+(on\s+)?(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}/i,
+                /(Updated|Published|Last updated)\s+(on\s+)?\d{1,2}\/\d{1,2}\/\d{4}/i
               ];
 
               for (const pattern of datePatterns) {
                 const match = text.match(pattern);
                 if (match) {
-                  const date = new Date(match[1] || match[0]);
+                  // Extract just the date part, removing "Updated" or "Published" prefixes
+                  let dateString = match[0];
+                  if (match[3]) { // Has month name
+                    dateString = `${match[3]} ${match[0].split(' ').slice(-2).join(' ')}`;
+                  } else if (match[1] || match[0]) {
+                    dateString = match[1] || match[0];
+                    // Clean up prefixes
+                    dateString = dateString.replace(/^(Updated|Published|Last updated)\s+(on\s+)?/i, '');
+                  }
+                  
+                  const date = new Date(dateString);
                   if (!isNaN(date.getTime())) {
-                    debugLog.push(`Found date match with pattern ${pattern}: ${match[0]} -> ${date.toISOString()}`);
+                    debugLog.push(`Found date match: "${match[0]}" -> parsed as "${dateString}" -> ${date.toISOString()}`);
                     return { date: date.toISOString(), debug: debugLog };
                   }
                 }
               }
+            }
+          }
+        }
+
+        // Final fallback: search the entire page text for date patterns
+        debugLog.push('Searching entire page text for date patterns...');
+        const pageText = document.body.textContent || '';
+        const globalDatePatterns = [
+          /(?:Updated|Published|Last updated)\s+(?:on\s+)?(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}/i,
+          /(?:Updated|Published|Last updated)\s+(?:on\s+)?\d{1,2}\/\d{1,2}\/\d{4}/i,
+          /(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}/i
+        ];
+
+        for (const pattern of globalDatePatterns) {
+          const match = pageText.match(pattern);
+          if (match) {
+            let dateString = match[0];
+            dateString = dateString.replace(/^(Updated|Published|Last updated)\s+(on\s+)?/i, '');
+            
+            const date = new Date(dateString);
+            if (!isNaN(date.getTime())) {
+              debugLog.push(`Found date in page text: "${match[0]}" -> ${date.toISOString()}`);
+              return { date: date.toISOString(), debug: debugLog };
             }
           }
         }
@@ -425,7 +485,7 @@ export class PlaywrightScraper {
 
       if (result.debug && result.debug.length > 0) {
         console.log('[Scraper] Publish date debug info:');
-        result.debug.slice(0, 15).forEach((msg, i) => console.log(`  ${i+1}: ${msg}`));
+        result.debug.slice(0, 25).forEach((msg, i) => console.log(`  ${i+1}: ${msg}`));
       }
       
       console.log(`[Scraper] Publish date extraction complete: ${result.date}`);
