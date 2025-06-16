@@ -144,9 +144,10 @@ export default function ResultsPanel({ results, isLoading }: ResultsPanelProps) 
 
         {/* Tabbed Content */}
         <Tabs defaultValue="metadata" className="w-full">
-          <TabsList className="grid w-full grid-cols-4">
+          <TabsList className={`grid w-full ${data.summary ? 'grid-cols-5' : 'grid-cols-4'}`}>
             <TabsTrigger value="metadata">Metadata</TabsTrigger>
             <TabsTrigger value="content">Content</TabsTrigger>
+            {data.summary && <TabsTrigger value="summary">Summary</TabsTrigger>}
             <TabsTrigger value="screenshot">Screenshot</TabsTrigger>
             <TabsTrigger value="json">Raw JSON</TabsTrigger>
           </TabsList>
@@ -214,6 +215,32 @@ export default function ResultsPanel({ results, isLoading }: ResultsPanelProps) 
               </pre>
             </div>
           </TabsContent>
+
+          {data.summary && (
+            <TabsContent value="summary" className="mt-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <Label className="text-sm font-medium text-slate-700">AI-Generated Summary</Label>
+                <div className="flex items-center space-x-2">
+                  <Badge variant="secondary" className="text-xs">
+                    GPT-4o
+                  </Badge>
+                  <Button 
+                    variant="outline" 
+                    size="sm"
+                    onClick={() => copyToClipboard(data.summary!, "Summary")}
+                  >
+                    <Copy className="w-4 h-4 mr-1" />
+                    Copy
+                  </Button>
+                </div>
+              </div>
+              <div className="p-4 bg-gradient-to-br from-blue-50 to-indigo-50 rounded-lg border border-blue-200">
+                <p className="text-sm text-slate-900 leading-relaxed">
+                  {data.summary}
+                </p>
+              </div>
+            </TabsContent>
+          )}
 
           <TabsContent value="screenshot" className="mt-6 space-y-4">
             <div className="flex items-center justify-between">

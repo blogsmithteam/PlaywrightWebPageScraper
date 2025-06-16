@@ -30,7 +30,8 @@ The core scraping functionality is implemented using Playwright, which provides:
 - **Browser Automation**: Chromium browser instance for reliable page rendering
 - **Screenshot Capture**: Full-page or element-specific screenshots with base64 encoding
 - **Content Extraction**: Text content, metadata, and structural data extraction
-- **Configurable Options**: Timeout settings, selector waiting, and image inclusion controls
+- **AI Summarization**: Optional GPT-4o powered content summarization using OpenAI API
+- **Configurable Options**: Timeout settings, selector waiting, image inclusion, and summary generation controls
 
 ### Database Schema
 - **Users Table**: Basic user management with username/password authentication
@@ -62,6 +63,7 @@ The core scraping functionality is implemented using Playwright, which provides:
 - **@radix-ui/***: Accessible UI component primitives
 - **react-hook-form**: Form state management and validation
 - **@hookform/resolvers**: Zod integration for form validation
+- **openai**: GPT-4o integration for content summarization
 
 ### Development Tools
 - **vite**: Build tool and development server
@@ -90,7 +92,8 @@ The core scraping functionality is implemented using Playwright, which provides:
 ## Changelog
 
 Changelog:
-- June 16, 2025. Initial setup
+- June 16, 2025. Initial setup with Playwright scraper API
+- June 16, 2025. Added OpenAI GPT-4o integration for content summarization
 
 ## User Preferences
 

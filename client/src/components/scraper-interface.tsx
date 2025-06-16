@@ -201,6 +201,17 @@ export default function ScraperInterface({ onResults, isLoading, setIsLoading }:
                       Include images
                     </Label>
                   </div>
+                  
+                  <div className="flex items-center space-x-2">
+                    <Checkbox
+                      id="summarizeContent"
+                      checked={form.watch("summarizeContent")}
+                      onCheckedChange={(checked) => form.setValue("summarizeContent", checked as boolean)}
+                    />
+                    <Label htmlFor="summarizeContent" className="text-sm text-slate-700">
+                      Generate AI summary (uses OpenAI)
+                    </Label>
+                  </div>
                 </CollapsibleContent>
               </Collapsible>
             </div>
