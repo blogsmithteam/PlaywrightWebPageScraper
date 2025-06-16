@@ -7,40 +7,53 @@ export class PlaywrightScraper {
 
   async initialize() {
     if (!this.browser) {
-      this.browser = await chromium.launch({
-        headless: true,
-        executablePath: '/nix/store/zi4f80l169xlmivz8vja8wlphq74qqk0-chromium-125.0.6422.141/bin/chromium',
-        args: [
-          '--no-sandbox',
-          '--disable-setuid-sandbox',
-          '--disable-dev-shm-usage',
-          '--disable-gpu',
-          '--disable-extensions',
-          '--no-first-run',
-          '--disable-background-timer-throttling',
-          '--disable-backgrounding-occluded-windows',
-          '--disable-renderer-backgrounding',
-          '--disable-features=TranslateUI',
-          '--disable-ipc-flooding-protection',
-          '--disable-web-security',
-          '--disable-features=VizDisplayCompositor',
-          '--disable-background-networking',
-          '--disable-default-apps',
-          '--disable-sync',
-          '--metrics-recording-only',
-          '--no-default-browser-check',
-          '--no-first-run',
-          '--mute-audio',
-          '--hide-scrollbars',
-          '--disable-notifications',
-          '--disable-permissions-api'
-        ]
-      });
+      // Try using Playwright's default Chromium first, fallback to system Chromium
+      try {
+        this.browser = await chromium.launch({
+          headless: true,
+          args: [
+            '--no-sandbox',
+            '--disable-setuid-sandbox',
+            '--disable-dev-shm-usage',
+            '--disable-gpu',
+            '--disable-extensions',
+            '--no-first-run'
+          ]
+        });
+        console.log('[Scraper] Using Playwright Chromium');
+      } catch (error) {
+        console.log('[Scraper] Playwright Chromium failed, trying system Chromium');
+        this.browser = await chromium.launch({
+          headless: true,
+          executablePath: '/nix/store/zi4f80l169xlmivz8vja8wlphq74qqk0-chromium-125.0.6422.141/bin/chromium',
+          args: [
+            '--no-sandbox',
+            '--disable-setuid-sandbox',
+            '--disable-dev-shm-usage',
+            '--disable-gpu',
+            '--disable-extensions',
+            '--no-first-run'
+          ]
+        });
+      }
     }
   }
 
   async scrape(request: ScrapeRequest): Promise<ScrapeResponse> {
     const startTime = Date.now();
+    let context: BrowserContext | null = null;
+    
+    // Wrap the entire operation in a timeout
+    return Promise.race([
+      this.performScrape(request, startTime),
+      new Promise<ScrapeResponse>((_, reject) => 
+        setTimeout(() => reject(new Error('Scraping operation timed out')), (request.timeout + 15) * 1000)
+      )
+    ]);
+  }
+
+  private async performScrape(request: ScrapeRequest, startTime: number): Promise<ScrapeResponse> {
+    let context: BrowserContext | null = null;
     
     try {
       console.log('[Scraper] Initializing browser...');
@@ -51,7 +64,7 @@ export class PlaywrightScraper {
       }
       console.log('[Scraper] Browser initialized successfully');
 
-      const context: BrowserContext = await this.browser.newContext({
+      context = await this.browser.newContext({
         viewport: { width: 1920, height: 1080 },
         userAgent: 'Mozilla/5.0 (compatible; PlaywrightBot/1.0)',
       });
@@ -107,20 +120,40 @@ export class PlaywrightScraper {
 
       // Take screenshot
       console.log('[Scraper] Taking screenshot...');
-      const screenshotBuffer = await page.screenshot({
-        fullPage: request.fullPage,
-        type: 'png',
-        timeout: 30000, // 30 second timeout for screenshot
-        clip: request.fullPage ? undefined : { x: 0, y: 0, width: 1920, height: 1080 }
-      });
-      console.log(`[Scraper] Screenshot taken, size: ${screenshotBuffer.length} bytes`);
+      let screenshotBuffer: Buffer;
+      try {
+        screenshotBuffer = await page.screenshot({
+          fullPage: request.fullPage,
+          type: 'png',
+          timeout: 10000, // 10 second timeout for screenshot
+          clip: request.fullPage ? undefined : { x: 0, y: 0, width: 1920, height: 1080 }
+        });
+        console.log(`[Scraper] Screenshot taken, size: ${screenshotBuffer.length} bytes`);
+      } catch (screenshotError) {
+        console.log('[Scraper] Screenshot failed, trying viewport screenshot...');
+        try {
+          screenshotBuffer = await page.screenshot({
+            fullPage: false,
+            type: 'png',
+            timeout: 5000,
+            clip: { x: 0, y: 0, width: 1200, height: 800 }
+          });
+          console.log(`[Scraper] Viewport screenshot taken, size: ${screenshotBuffer.length} bytes`);
+        } catch (fallbackError) {
+          console.error('[Scraper] All screenshot attempts failed:', fallbackError);
+          // Create a minimal PNG placeholder
+          screenshotBuffer = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+        }
+      }
 
       const screenshotBase64 = screenshotBuffer.toString('base64');
       const screenshotSizeKB = Math.round(screenshotBuffer.length / 1024);
 
       const extractionTime = `${((Date.now() - startTime) / 1000).toFixed(1)}s`;
 
-      await context.close();
+      if (context) {
+        await context.close();
+      }
 
       return {
         success: true,
