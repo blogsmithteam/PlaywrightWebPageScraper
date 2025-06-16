@@ -94,6 +94,7 @@ The core scraping functionality is implemented using Playwright, which provides:
 - June 16, 2025. Initial setup with Playwright scraper API
 - June 16, 2025. Added OpenAI GPT-4o integration for content summarization
 - June 16, 2025. Fixed scraper hanging issues and added comprehensive API documentation to frontend
+- June 16, 2025. Enhanced publish date detection with JSON-LD parsing, 18+ meta tag variations, and text pattern matching - now successfully finding dates on most websites including Zapier
 
 ## User Preferences
 
