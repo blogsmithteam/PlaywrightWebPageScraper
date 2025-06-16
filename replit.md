@@ -91,9 +91,9 @@ The core scraping functionality is implemented using Playwright, which provides:
 
 ## Changelog
 
-Changelog:
 - June 16, 2025. Initial setup with Playwright scraper API
 - June 16, 2025. Added OpenAI GPT-4o integration for content summarization
+- June 16, 2025. Fixed scraper hanging issues and added comprehensive API documentation to frontend
 
 ## User Preferences
 
