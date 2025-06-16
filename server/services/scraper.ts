@@ -89,9 +89,44 @@ export class PlaywrightScraper {
 
       // Try to extract publish date from various meta tags
       console.log('[Scraper] Extracting publish date...');
+      
+      // First, let's check what elements are actually present on the page
+      const pageInfo = await page.evaluate(() => {
+        const allDivs = Array.from(document.querySelectorAll('div')).slice(0, 50);
+        const textWithDates = allDivs
+          .map(div => (div.textContent || '').trim())
+          .filter(text => /\d{4}|January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec/.test(text))
+          .slice(0, 10);
+        
+        return {
+          title: document.title,
+          metaTags: Array.from(document.querySelectorAll('meta')).map(m => ({
+            name: m.getAttribute('name'),
+            property: m.getAttribute('property'),
+            content: m.getAttribute('content')
+          })).filter(m => m.content && (m.name || m.property)),
+          timeElements: Array.from(document.querySelectorAll('time')).map(t => ({
+            datetime: t.getAttribute('datetime'),
+            text: t.textContent
+          })),
+          divTextsWithDates: textWithDates
+        };
+      });
+      
+      console.log(`[Scraper] Page meta info:`, {
+        title: pageInfo.title,
+        metaTagsCount: pageInfo.metaTags.length,
+        timeElementsCount: pageInfo.timeElements.length,
+        textWithDatesCount: pageInfo.divTextsWithDates.length
+      });
+      
+      if (pageInfo.divTextsWithDates.length > 0) {
+        console.log('[Scraper] Sample text with potential dates:', pageInfo.divTextsWithDates.slice(0, 3));
+      }
+      
       const publishDate = await Promise.race([
         this.extractPublishDate(page),
-        new Promise<string | null>((resolve) => setTimeout(() => resolve(null), 3000))
+        new Promise<string | null>((resolve) => setTimeout(() => resolve(null), 5000))
       ]).catch(() => null);
       console.log(`[Scraper] Publish date result: ${publishDate}`);
 
@@ -214,7 +249,9 @@ export class PlaywrightScraper {
     
     try {
       // Enhanced extraction using page.evaluate with comprehensive selectors
-      const publishDate = await page.evaluate(() => {
+      const result = await page.evaluate(() => {
+        const debugLog: string[] = [];
+        
         // Comprehensive list of meta tag selectors
         const metaSelectors = [
           'meta[property="article:published_time"]',
@@ -249,7 +286,7 @@ export class PlaywrightScraper {
           '.publication-date time'
         ];
 
-        // Generic date element selectors
+        // Generic date element selectors - Enhanced for Zapier and similar sites
         const dateSelectors = [
           '.published-date',
           '.publish-date',
@@ -264,14 +301,27 @@ export class PlaywrightScraper {
           '.byline-date',
           '.story-date',
           '.content-date',
+          '.meta-date',
+          '.blog-meta',
+          '.article-meta',
+          '.post-meta',
+          '.entry-meta',
+          '.byline',
           '[class*="publish"]',
           '[class*="date"]',
+          '[class*="meta"]',
           '[data-testid*="date"]',
-          '[data-testid*="publish"]'
+          '[data-testid*="publish"]',
+          'header .date',
+          'header time',
+          '.header .date',
+          '.header time'
         ];
 
         // JSON-LD structured data
-        const jsonLdScripts = document.querySelectorAll('script[type="application/ld+json"]');
+        const jsonLdScripts = Array.from(document.querySelectorAll('script[type="application/ld+json"]'));
+        debugLog.push(`Found ${jsonLdScripts.length} JSON-LD scripts`);
+        
         for (const script of jsonLdScripts) {
           try {
             const data = JSON.parse(script.textContent || '');
@@ -293,11 +343,12 @@ export class PlaywrightScraper {
             if (dateValue) {
               const date = new Date(dateValue);
               if (!isNaN(date.getTime())) {
-                return date.toISOString();
+                debugLog.push(`Found date in JSON-LD: ${dateValue}`);
+                return { date: date.toISOString(), debug: debugLog };
               }
             }
           } catch (e) {
-            // Continue if JSON parsing fails
+            debugLog.push(`JSON-LD parsing failed: ${e}`);
           }
         }
 
@@ -309,7 +360,8 @@ export class PlaywrightScraper {
             if (dateValue && dateValue.trim()) {
               const date = new Date(dateValue);
               if (!isNaN(date.getTime())) {
-                return date.toISOString();
+                debugLog.push(`Found date in meta tag ${selector}: ${dateValue}`);
+                return { date: date.toISOString(), debug: debugLog };
               }
             }
           }
@@ -325,7 +377,8 @@ export class PlaywrightScraper {
             if (dateValue && dateValue.trim()) {
               const date = new Date(dateValue);
               if (!isNaN(date.getTime())) {
-                return date.toISOString();
+                debugLog.push(`Found date in time element ${selector}: ${dateValue}`);
+                return { date: date.toISOString(), debug: debugLog };
               }
             }
           }
@@ -333,36 +386,50 @@ export class PlaywrightScraper {
 
         // Try generic date elements and extract text
         for (const selector of dateSelectors) {
-          const elements = document.querySelectorAll(selector);
+          const elements = Array.from(document.querySelectorAll(selector));
+          debugLog.push(`Checking selector: ${selector}, found ${elements.length} elements`);
+          
           for (const element of elements) {
-            const text = element.textContent || '';
+            const text = (element.textContent || '').trim();
+            debugLog.push(`  Text content: "${text}"`);
             
-            // Look for common date patterns
-            const datePatterns = [
-              /(\d{4}[-\/]\d{1,2}[-\/]\d{1,2})/,                    // YYYY-MM-DD or YYYY/MM/DD
-              /(\d{1,2}[-\/]\d{1,2}[-\/]\d{4})/,                    // MM/DD/YYYY or MM-DD-YYYY
-              /(\w+\s+\d{1,2},?\s+\d{4})/,                          // Month DD, YYYY
-              /(\d{1,2}\s+\w+\s+\d{4})/,                            // DD Month YYYY
-              /(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})/              // ISO datetime
-            ];
+            if (text.length > 0) {
+              // Look for common date patterns
+              const datePatterns = [
+                /(\d{4}[-\/]\d{1,2}[-\/]\d{1,2})/,                    // YYYY-MM-DD or YYYY/MM/DD
+                /(\d{1,2}[-\/]\d{1,2}[-\/]\d{4})/,                    // MM/DD/YYYY or MM-DD-YYYY
+                /(\w+\s+\d{1,2},?\s+\d{4})/,                          // Month DD, YYYY
+                /(\d{1,2}\s+\w+\s+\d{4})/,                            // DD Month YYYY
+                /(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})/,             // ISO datetime
+                /(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}/i,  // Full month names
+                /(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2},?\s+\d{4}/i   // Short month names
+              ];
 
-            for (const pattern of datePatterns) {
-              const match = text.match(pattern);
-              if (match) {
-                const date = new Date(match[1]);
-                if (!isNaN(date.getTime())) {
-                  return date.toISOString();
+              for (const pattern of datePatterns) {
+                const match = text.match(pattern);
+                if (match) {
+                  const date = new Date(match[1] || match[0]);
+                  if (!isNaN(date.getTime())) {
+                    debugLog.push(`Found date match with pattern ${pattern}: ${match[0]} -> ${date.toISOString()}`);
+                    return { date: date.toISOString(), debug: debugLog };
+                  }
                 }
               }
             }
           }
         }
 
-        return null;
+        debugLog.push('No date found with any method');
+        return { date: null, debug: debugLog };
       });
 
-      console.log(`[Scraper] Publish date extraction complete: ${publishDate}`);
-      return publishDate;
+      if (result.debug && result.debug.length > 0) {
+        console.log('[Scraper] Publish date debug info:');
+        result.debug.slice(0, 15).forEach((msg, i) => console.log(`  ${i+1}: ${msg}`));
+      }
+      
+      console.log(`[Scraper] Publish date extraction complete: ${result.date}`);
+      return result.date;
     } catch (error) {
       console.error('[Scraper] Error extracting publish date:', error);
       return null;
