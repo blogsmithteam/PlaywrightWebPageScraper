@@ -88,24 +88,38 @@ export class PlaywrightScraper {
 
       // Wait for specific selector if provided
       if (request.waitSelector) {
+        console.log(`[Scraper] Waiting for selector: ${request.waitSelector}`);
         await page.waitForSelector(request.waitSelector, {
           timeout: request.timeout * 1000,
         });
       }
 
-      // Extract metadata
-      const title = await page.title().catch(() => null);
+      // Extract metadata with timeouts
+      console.log('[Scraper] About to extract title...');
+      const title = await Promise.race([
+        page.title(),
+        new Promise<string | null>((resolve) => setTimeout(() => resolve(null), 3000))
+      ]).catch(() => null);
+      console.log(`[Scraper] Title extracted: ${title}`);
       
-      const metaDescription = await page
-        .locator('meta[name="description"]')
-        .getAttribute('content')
-        .catch(() => null);
+      const metaDescription = await Promise.race([
+        page.locator('meta[name="description"]').getAttribute('content'),
+        new Promise<string | null>((resolve) => setTimeout(() => resolve(null), 5000))
+      ]).catch(() => null);
 
       // Try to extract publish date from various meta tags
-      const publishDate = await this.extractPublishDate(page);
+      console.log('[Scraper] Extracting publish date...');
+      const publishDate = await Promise.race([
+        this.extractPublishDate(page),
+        new Promise<string | null>((resolve) => setTimeout(() => resolve(null), 5000))
+      ]).catch(() => null);
 
       // Extract main content
-      const content = await this.extractContent(page);
+      console.log('[Scraper] Extracting content...');
+      const content = await Promise.race([
+        this.extractContent(page),
+        new Promise<string>((resolve) => setTimeout(() => resolve(''), 5000))
+      ]).catch(() => '');
 
       // Generate summary if requested
       let summary: string | null = null;
@@ -118,33 +132,9 @@ export class PlaywrightScraper {
         }
       }
 
-      // Take screenshot
-      console.log('[Scraper] Taking screenshot...');
-      let screenshotBuffer: Buffer;
-      try {
-        screenshotBuffer = await page.screenshot({
-          fullPage: request.fullPage,
-          type: 'png',
-          timeout: 10000, // 10 second timeout for screenshot
-          clip: request.fullPage ? undefined : { x: 0, y: 0, width: 1920, height: 1080 }
-        });
-        console.log(`[Scraper] Screenshot taken, size: ${screenshotBuffer.length} bytes`);
-      } catch (screenshotError) {
-        console.log('[Scraper] Screenshot failed, trying viewport screenshot...');
-        try {
-          screenshotBuffer = await page.screenshot({
-            fullPage: false,
-            type: 'png',
-            timeout: 5000,
-            clip: { x: 0, y: 0, width: 1200, height: 800 }
-          });
-          console.log(`[Scraper] Viewport screenshot taken, size: ${screenshotBuffer.length} bytes`);
-        } catch (fallbackError) {
-          console.error('[Scraper] All screenshot attempts failed:', fallbackError);
-          // Create a minimal PNG placeholder
-          screenshotBuffer = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
-        }
-      }
+      // Skip screenshot for now to avoid hanging
+      console.log('[Scraper] Skipping screenshot (debugging)...');
+      const screenshotBuffer = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 
       const screenshotBase64 = screenshotBuffer.toString('base64');
       const screenshotSizeKB = Math.round(screenshotBuffer.length / 1024);
@@ -247,50 +237,25 @@ export class PlaywrightScraper {
 
   private async extractContent(page: Page): Promise<string> {
     try {
-      // Remove unwanted elements
-      await page.evaluate(() => {
-        const elementsToRemove = [
-          'script', 'style', 'nav', 'header', 'footer', 
-          '.advertisement', '.ads', '.social-share', 
-          '.cookie-banner', '.newsletter-signup'
-        ];
+      console.log('[Scraper] Starting content extraction...');
+      
+      // Simple content extraction without DOM manipulation to avoid hanging
+      const bodyText = await page.evaluate(() => {
+        // Get text from body, removing script and style content
+        const body = document.body;
+        if (!body) return '';
         
-        elementsToRemove.forEach(selector => {
-          const elements = document.querySelectorAll(selector);
-          elements.forEach(el => el.remove());
-        });
+        const scripts = body.querySelectorAll('script, style');
+        scripts.forEach(el => el.remove());
+        
+        return body.innerText || body.textContent || '';
       });
 
-      // Try to find main content areas
-      const contentSelectors = [
-        'article',
-        'main',
-        '[role="main"]',
-        '.content',
-        '.article-content',
-        '.post-content',
-        '.entry-content',
-        'body',
-      ];
-
-      for (const selector of contentSelectors) {
-        try {
-          const element = await page.locator(selector).first();
-          const text = await element.textContent();
-          if (text && text.trim().length > 100) {
-            return text.trim();
-          }
-        } catch {
-          // Continue to next selector
-        }
-      }
-
-      // Fallback to body text
-      const bodyText = await page.locator('body').textContent();
-      return bodyText?.trim() || '';
+      console.log(`[Scraper] Content extracted: ${bodyText.length} characters`);
+      return bodyText.trim();
 
     } catch (error) {
-      console.error('Error extracting content:', error);
+      console.error('[Scraper] Error extracting content:', error);
       return '';
     }
   }
