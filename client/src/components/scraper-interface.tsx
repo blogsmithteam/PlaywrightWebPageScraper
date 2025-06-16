@@ -34,6 +34,7 @@ export default function ScraperInterface({ onResults, isLoading, setIsLoading }:
       waitSelector: "",
       fullPage: true,
       includeImages: true,
+      summarizeContent: false,
     },
   });
 

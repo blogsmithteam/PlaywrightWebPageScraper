@@ -23,6 +23,7 @@ export const scrapeRequestSchema = z.object({
   waitSelector: z.string().optional(),
   fullPage: z.boolean().default(true),
   includeImages: z.boolean().default(true),
+  summarizeContent: z.boolean().default(false),
 });
 
 export type ScrapeRequest = z.infer<typeof scrapeRequestSchema>;
@@ -37,6 +38,7 @@ export const scrapeResponseSchema = z.object({
     publishDate: z.string().nullable(),
     content: z.string(),
     contentLength: z.number(),
+    summary: z.string().nullable().optional(),
     screenshot: z.object({
       format: z.string(),
       encoding: z.string(),

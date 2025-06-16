@@ -1,5 +1,6 @@
 import { chromium, Browser, Page, BrowserContext } from 'playwright';
 import type { ScrapeRequest, ScrapeResponse } from '@shared/schema';
+import { summarizeContent } from './openai';
 
 export class PlaywrightScraper {
   private browser: Browser | null = null;
@@ -74,6 +75,17 @@ export class PlaywrightScraper {
       // Extract main content
       const content = await this.extractContent(page);
 
+      // Generate summary if requested
+      let summary: string | null = null;
+      if (request.summarizeContent && content.trim().length > 0) {
+        try {
+          summary = await summarizeContent(content, title || undefined);
+        } catch (error) {
+          console.error('Summary generation failed:', error);
+          // Continue without summary rather than failing the entire request
+        }
+      }
+
       // Take screenshot
       const screenshotBuffer = await page.screenshot({
         fullPage: request.fullPage,
@@ -96,6 +108,7 @@ export class PlaywrightScraper {
           publishDate,
           content,
           contentLength: content.length,
+          summary,
           screenshot: {
             format: 'png',
             encoding: 'base64',
