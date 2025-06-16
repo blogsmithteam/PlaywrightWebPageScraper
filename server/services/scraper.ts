@@ -11,14 +11,29 @@ export class PlaywrightScraper {
         headless: true,
         executablePath: '/nix/store/zi4f80l169xlmivz8vja8wlphq74qqk0-chromium-125.0.6422.141/bin/chromium',
         args: [
-          '--no-sandbox', 
+          '--no-sandbox',
+          '--disable-setuid-sandbox',
           '--disable-dev-shm-usage',
           '--disable-gpu',
           '--disable-extensions',
           '--no-first-run',
           '--disable-background-timer-throttling',
           '--disable-backgrounding-occluded-windows',
-          '--disable-renderer-backgrounding'
+          '--disable-renderer-backgrounding',
+          '--disable-features=TranslateUI',
+          '--disable-ipc-flooding-protection',
+          '--disable-web-security',
+          '--disable-features=VizDisplayCompositor',
+          '--disable-background-networking',
+          '--disable-default-apps',
+          '--disable-sync',
+          '--metrics-recording-only',
+          '--no-default-browser-check',
+          '--no-first-run',
+          '--mute-audio',
+          '--hide-scrollbars',
+          '--disable-notifications',
+          '--disable-permissions-api'
         ]
       });
     }
@@ -28,11 +43,13 @@ export class PlaywrightScraper {
     const startTime = Date.now();
     
     try {
+      console.log('[Scraper] Initializing browser...');
       await this.initialize();
       
       if (!this.browser) {
         throw new Error('Failed to initialize browser');
       }
+      console.log('[Scraper] Browser initialized successfully');
 
       const context: BrowserContext = await this.browser.newContext({
         viewport: { width: 1920, height: 1080 },
@@ -45,6 +62,7 @@ export class PlaywrightScraper {
       page.setDefaultTimeout(request.timeout * 1000);
 
       // Navigate to the URL
+      console.log(`[Scraper] Navigating to ${request.url}...`);
       const response = await page.goto(request.url, {
         waitUntil: 'networkidle',
         timeout: request.timeout * 1000,
@@ -53,6 +71,7 @@ export class PlaywrightScraper {
       if (!response) {
         throw new Error('Failed to load page');
       }
+      console.log(`[Scraper] Page loaded with status: ${response.status()}`);
 
       // Wait for specific selector if provided
       if (request.waitSelector) {
@@ -87,10 +106,14 @@ export class PlaywrightScraper {
       }
 
       // Take screenshot
+      console.log('[Scraper] Taking screenshot...');
       const screenshotBuffer = await page.screenshot({
         fullPage: request.fullPage,
         type: 'png',
+        timeout: 30000, // 30 second timeout for screenshot
+        clip: request.fullPage ? undefined : { x: 0, y: 0, width: 1920, height: 1080 }
       });
+      console.log(`[Scraper] Screenshot taken, size: ${screenshotBuffer.length} bytes`);
 
       const screenshotBase64 = screenshotBuffer.toString('base64');
       const screenshotSizeKB = Math.round(screenshotBuffer.length / 1024);
