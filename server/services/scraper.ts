@@ -1,78 +1,58 @@
-import { chromium, Browser, Page, BrowserContext } from 'playwright';
-import type { ScrapeRequest, ScrapeResponse } from '@shared/schema';
-import { summarizeContent } from './openai';
+import { chromium, Browser, BrowserContext, Page } from '@playwright/test';
+import { ScrapeRequest, ScrapeResponse } from '../../shared/schema.js';
+import { summarizeContent } from './openai.js';
 
 export class PlaywrightScraper {
   private browser: Browser | null = null;
 
   async initialize() {
-    if (!this.browser) {
-      // Try using Playwright's default Chromium first, fallback to system Chromium
+    try {
+      console.log('[Scraper] Initializing browser...');
+      
+      // Try Playwright's bundled Chromium first
       try {
         this.browser = await chromium.launch({
           headless: true,
-          args: [
-            '--no-sandbox',
-            '--disable-setuid-sandbox',
-            '--disable-dev-shm-usage',
-            '--disable-gpu',
-            '--disable-extensions',
-            '--no-first-run'
-          ]
+          args: ['--no-sandbox', '--disable-setuid-sandbox']
         });
-        console.log('[Scraper] Using Playwright Chromium');
-      } catch (error) {
+        console.log('[Scraper] Browser initialized successfully');
+        return;
+      } catch (playwrightError) {
         console.log('[Scraper] Playwright Chromium failed, trying system Chromium');
-        this.browser = await chromium.launch({
-          headless: true,
-          executablePath: '/nix/store/zi4f80l169xlmivz8vja8wlphq74qqk0-chromium-125.0.6422.141/bin/chromium',
-          args: [
-            '--no-sandbox',
-            '--disable-setuid-sandbox',
-            '--disable-dev-shm-usage',
-            '--disable-gpu',
-            '--disable-extensions',
-            '--no-first-run'
-          ]
-        });
       }
+
+      // Fall back to system Chromium
+      this.browser = await chromium.launch({
+        headless: true,
+        executablePath: '/nix/store/zi4f80l169xlmivz8vja8wlphq74qqk0-chromium-125.0.6422.141/bin/chromium',
+        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
+      });
+      
+      console.log('[Scraper] Browser initialized successfully');
+    } catch (error) {
+      console.error('[Scraper] Failed to initialize browser:', error);
+      throw new Error('Failed to initialize browser');
     }
   }
 
   async scrape(request: ScrapeRequest): Promise<ScrapeResponse> {
-    const startTime = Date.now();
-    let context: BrowserContext | null = null;
-    
-    // Wrap the entire operation in a timeout
-    return Promise.race([
-      this.performScrape(request, startTime),
-      new Promise<ScrapeResponse>((_, reject) => 
-        setTimeout(() => reject(new Error('Scraping operation timed out')), (request.timeout + 15) * 1000)
-      )
-    ]);
+    if (!this.browser) {
+      await this.initialize();
+    }
+
+    return this.performScrape(request, Date.now());
   }
 
   private async performScrape(request: ScrapeRequest, startTime: number): Promise<ScrapeResponse> {
     let context: BrowserContext | null = null;
-    
-    try {
-      console.log('[Scraper] Initializing browser...');
-      await this.initialize();
-      
-      if (!this.browser) {
-        throw new Error('Failed to initialize browser');
-      }
-      console.log('[Scraper] Browser initialized successfully');
 
-      context = await this.browser.newContext({
+    try {
+      context = await this.browser!.newContext({
         viewport: { width: 1920, height: 1080 },
-        userAgent: 'Mozilla/5.0 (compatible; PlaywrightBot/1.0)',
+        userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36'
       });
 
       const page: Page = await context.newPage();
-
-      // Set timeout
-      page.setDefaultTimeout(request.timeout * 1000);
 
       // Navigate to the URL
       console.log(`[Scraper] Navigating to ${request.url}...`);
@@ -111,8 +91,9 @@ export class PlaywrightScraper {
       console.log('[Scraper] Extracting publish date...');
       const publishDate = await Promise.race([
         this.extractPublishDate(page),
-        new Promise<string | null>((resolve) => setTimeout(() => resolve(null), 5000))
+        new Promise<string | null>((resolve) => setTimeout(() => resolve(null), 3000))
       ]).catch(() => null);
+      console.log(`[Scraper] Publish date result: ${publishDate}`);
 
       // Extract main content
       console.log('[Scraper] Extracting content...');
@@ -122,30 +103,49 @@ export class PlaywrightScraper {
       ]).catch(() => '');
 
       // Generate summary if requested
-      let summary: string | null = null;
-      if (request.summarizeContent && content.trim().length > 0) {
+      let summary: string | undefined;
+      if (request.summarizeContent && content.trim()) {
         try {
-          summary = await summarizeContent(content, title || undefined);
-        } catch (error) {
-          console.error('Summary generation failed:', error);
+          console.log('[Scraper] Generating content summary...');
+          summary = await summarizeContent(content, title);
+        } catch (summaryError) {
+          console.error('[Scraper] Summary generation failed:', summaryError);
           // Continue without summary rather than failing the entire request
         }
       }
 
-      // Skip screenshot for now to avoid hanging
-      console.log('[Scraper] Skipping screenshot (debugging)...');
-      const screenshotBuffer = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+      // Take screenshot with proper timeout handling
+      console.log('[Scraper] Taking screenshot...');
+      let screenshotBuffer: Buffer;
+      
+      try {
+        screenshotBuffer = await Promise.race([
+          page.screenshot({
+            fullPage: request.fullPage,
+            type: 'png'
+          }),
+          new Promise<Buffer>((_, reject) => 
+            setTimeout(() => reject(new Error('Screenshot timeout')), 10000)
+          )
+        ]);
+        console.log(`[Scraper] Screenshot captured: ${screenshotBuffer.length} bytes`);
+      } catch (screenshotError) {
+        console.log('[Scraper] Screenshot failed, using placeholder');
+        // Create a small placeholder image
+        screenshotBuffer = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+      }
 
       const screenshotBase64 = screenshotBuffer.toString('base64');
       const screenshotSizeKB = Math.round(screenshotBuffer.length / 1024);
 
       const extractionTime = `${((Date.now() - startTime) / 1000).toFixed(1)}s`;
+      console.log(`[Scraper] Scraping completed in ${extractionTime}`);
 
       if (context) {
         await context.close();
       }
 
-      return {
+      const result = {
         success: true,
         data: {
           url: request.url,
@@ -179,9 +179,17 @@ export class PlaywrightScraper {
           redirects: response.request().redirectedFrom() ? 1 : 0,
         },
       };
+      
+      console.log(`[Scraper] Returning result for ${request.url}`);
+      return result;
 
     } catch (error) {
       const extractionTime = `${((Date.now() - startTime) / 1000).toFixed(1)}s`;
+      console.error(`[Scraper] Error occurred:`, error);
+      
+      if (context) {
+        await context.close();
+      }
       
       return {
         success: false,
@@ -202,37 +210,44 @@ export class PlaywrightScraper {
   }
 
   private async extractPublishDate(page: Page): Promise<string | null> {
-    const selectors = [
-      'meta[property="article:published_time"]',
-      'meta[name="article:published_time"]',
-      'meta[property="og:published_time"]',
-      'meta[name="publishdate"]',
-      'meta[name="date"]',
-      'time[datetime]',
-      '.published-date',
-      '.publish-date',
-      '.article-date',
-    ];
+    console.log('[Scraper] Starting publish date extraction...');
+    
+    try {
+      // Quick extraction using page.evaluate to avoid hanging
+      const publishDate = await page.evaluate(() => {
+        const selectors = [
+          'meta[property="article:published_time"]',
+          'meta[name="article:published_time"]', 
+          'meta[property="og:published_time"]',
+          'meta[name="publishdate"]',
+          'meta[name="date"]',
+          'time[datetime]'
+        ];
 
-    for (const selector of selectors) {
-      try {
-        const element = await page.locator(selector).first();
-        const dateValue = await element.getAttribute('content') || 
-                         await element.getAttribute('datetime') ||
-                         await element.textContent();
-        
-        if (dateValue) {
-          const date = new Date(dateValue);
-          if (!isNaN(date.getTime())) {
-            return date.toISOString();
+        for (const selector of selectors) {
+          const element = document.querySelector(selector);
+          if (element) {
+            const dateValue = element.getAttribute('content') || 
+                             element.getAttribute('datetime') ||
+                             element.textContent;
+            
+            if (dateValue) {
+              const date = new Date(dateValue);
+              if (!isNaN(date.getTime())) {
+                return date.toISOString();
+              }
+            }
           }
         }
-      } catch {
-        // Continue to next selector
-      }
-    }
+        return null;
+      });
 
-    return null;
+      console.log(`[Scraper] Publish date extraction complete: ${publishDate}`);
+      return publishDate;
+    } catch (error) {
+      console.error('[Scraper] Error extracting publish date:', error);
+      return null;
+    }
   }
 
   private async extractContent(page: Page): Promise<string> {
